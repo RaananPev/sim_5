@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -11,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-DB_PATH = Path(__file__).parent / "areas.db"
+DB_PATH = os.environ.get("AREAS_DB", Path(__file__).parent / "areas.db")
 DELAY_SECONDS = 5
 PICTURE_WIDTH = 1920
 PICTURE_HEIGHT = 1080

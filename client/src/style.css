@@ -1,0 +1,9 @@
+body { margin: 16px; font-family: system-ui, sans-serif; }
+form { display: flex; gap: 8px; align-items: center; }
+[role='status'] { min-height: 1.5em; }
+.picture { position: relative; aspect-ratio: 1920 / 1080; background: #ddd; }
+.picture img, .picture svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.picture svg { cursor: crosshair; }
+.area { fill: #1e90ff55; stroke: #1e90ff; stroke-width: 4; }
+.draft { fill: #ffd70055; stroke: #ffd700; stroke-width: 4; stroke-dasharray: 12; }
+circle { fill: #ffd700; stroke: #000; }

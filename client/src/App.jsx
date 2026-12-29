@@ -5,13 +5,24 @@ const PICTURE_URL = 'https://picsum.photos/1920/1080'
 const WIDTH = 1920
 const HEIGHT = 1080
 const KINDS = {
-  lane: { label: 'Lane', color: '#1e90ff' },
-  crosswalk: { label: 'Crosswalk', color: '#2ecc40' },
-  waiting_area: { label: 'Waiting area', color: '#ff4fc3' },
+  lane: { label: 'Lane', color: '#1e9bff' },
+  crosswalk: { label: 'Crosswalk', color: '#ffd60a' },
+  waiting_area: { label: 'Waiting area', color: '#ff3d9a' },
 }
 
 const clamp = (value, max) => Math.min(Math.max(value, 0), max)
 const toPoints = (corners) => corners.map(({ x, y }) => `${x},${y}`).join(' ')
+
+const shorten = (name) => (name.length > 24 ? `${name.slice(0, 23)}…` : name)
+
+/** Where the name is written: the middle of the corners, kept inside the picture. */
+function labelPosition(corners) {
+  const average = (axis) => corners.reduce((sum, corner) => sum + corner[axis], 0) / corners.length
+  return {
+    x: Math.min(Math.max(average('x'), 150), WIDTH - 150),
+    y: Math.min(Math.max(average('y'), 40), HEIGHT - 40),
+  }
+}
 
 export default function App() {
   const [areas, setAreas] = useState([])
@@ -45,6 +56,27 @@ export default function App() {
   } else if (samePendingName) {
     problem = `An area named "${samePendingName.name}" is already waiting to be saved`
   }
+
+  // Everything drawn on the picture. Hovering a shape or its row highlights both.
+  const [highlighted, setHighlighted] = useState(null)
+  const shapes = [
+    ...areas.map((area) => ({ ...area, shapeKey: `area-${area.id}`, className: 'area' })),
+    ...pending.map((area) => ({
+      ...area,
+      shapeKey: `pending-${area.key}`,
+      className: 'area pending',
+    })),
+  ]
+  const highlightEvents = (shapeKey) => ({
+    onMouseEnter: () => setHighlighted(shapeKey),
+    onMouseLeave: () => setHighlighted(null),
+  })
+  const rowProps = (shapeKey) => ({
+    ...highlightEvents(shapeKey),
+    onFocus: () => setHighlighted(shapeKey),
+    onBlur: () => setHighlighted(null),
+    className: highlighted === shapeKey ? 'active' : '',
+  })
 
   const formInUse = corners.length > 0 || name !== ''
   const quotedNames = (list) => list.map((area) => `"${area.name}"`).join(', ')
@@ -154,97 +186,103 @@ export default function App() {
           ))}
         </select>
         <button disabled={problem !== ''}>Save</button>
-        <span>{problem}</span>
+        <span className="hint" title={problem}>{problem}</span>
       </form>
-      <div className="message">
-        {saving.length > 0 && <p role="status">Saving {quotedNames(saving)}…</p>}
-        {savedName && <p role="status" className="success">Saved "{savedName}"</p>}
-        {failed.length > 0 && (
+      <div className="picture-space">
+        <div className="picture">
+          {pictureState === 'loading' && <p role="status">Loading picture…</p>}
+          {pictureState === 'failed' && (
+            <p role="alert" className="error">The camera picture could not be loaded</p>
+          )}
+          <img
+            src={PICTURE_URL}
+            alt=""
+            onLoad={() => setPictureState('ready')}
+            onError={() => setPictureState('failed')}
+          />
+          <svg
+            viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+            onClick={addCorner}
+          >
+            {shapes.map((shape) => (
+              <g
+                key={shape.shapeKey}
+                className={`${shape.className} ${highlighted === shape.shapeKey ? 'active' : ''}`}
+                style={{ color: KINDS[shape.kind].color }}
+                {...highlightEvents(shape.shapeKey)}
+              >
+                <title>{shape.name}</title>
+                <polygon className="outline" points={toPoints(shape.corners)} />
+                <polygon className="shape" points={toPoints(shape.corners)} />
+              </g>
+            ))}
+            {shapes.map((shape) => (
+              <text key={shape.shapeKey} {...labelPosition(shape.corners)}>
+                {shorten(shape.name)}
+              </text>
+            ))}
+            <polygon className="draft outline" points={toPoints(corners)} />
+            <polygon className="draft shape" points={toPoints(corners)} />
+            {corners.map(({ x, y }, index) => (
+              <circle key={index} cx={x} cy={y} r="8" />
+            ))}
+          </svg>
+        </div>
+      </div>
+      <aside>
+        <h2>Areas</h2>
+        <div className="message">
+          {saving.length > 0 && <p role="status">Saving {quotedNames(saving)}…</p>}
+          {savedName && <p role="status" className="success">Saved "{savedName}"</p>}
+          {failed.length > 0 && (
+            <p role="alert" className="error">
+              Not saved: {quotedNames(failed)}. Your drawing is kept, see the list below.
+            </p>
+          )}
+        </div>
+        {loadState === 'loading' && <p role="status">Loading saved areas…</p>}
+        {loadState === 'failed' && (
           <p role="alert" className="error">
-            Not saved: {quotedNames(failed)}. Your drawing is kept, see the list below.
+            Could not load the saved areas: {loadError}. <button onClick={load}>Try again</button>
           </p>
         )}
-      </div>
-      <div className="picture">
-        {pictureState === 'loading' && <p role="status">Loading picture…</p>}
-        {pictureState === 'failed' && (
-          <p role="alert" className="error">The camera picture could not be loaded</p>
-        )}
-        <img
-          src={PICTURE_URL}
-          alt=""
-          onLoad={() => setPictureState('ready')}
-          onError={() => setPictureState('failed')}
-        />
-        <svg
-          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-          onClick={addCorner}
-        >
+        {loadState === 'ready' && areas.length + pending.length === 0 && <p>No areas yet</p>}
+        {removeStatus && <p role="status" className="success">{removeStatus}</p>}
+        <ul>
           {areas.map((area) => (
-            <polygon
-              key={area.id}
-              className="area"
-              points={toPoints(area.corners)}
-              style={{ color: KINDS[area.kind].color }}
-            >
-              <title>{area.name}</title>
-            </polygon>
+            <li key={area.id} {...rowProps(`area-${area.id}`)}>
+              <span className="swatch" style={{ background: KINDS[area.kind].color }} />
+              <span className="name">
+                {area.name} <small>{KINDS[area.kind].label}</small>
+              </span>
+              <button disabled={removingIds.includes(area.id)} onClick={() => remove(area)}>
+                {removingIds.includes(area.id) ? 'Removing…' : 'Remove'}
+              </button>
+              {removeErrors[area.id] && (
+                <span role="alert" className="error">Not removed: {removeErrors[area.id]}</span>
+              )}
+            </li>
           ))}
           {pending.map((area) => (
-            <polygon
-              key={area.key}
-              className="area pending"
-              points={toPoints(area.corners)}
-              style={{ color: KINDS[area.kind].color }}
-            >
-              <title>{area.name}</title>
-            </polygon>
+            <li key={`pending-${area.key}`} {...rowProps(`pending-${area.key}`)}>
+              <span className="swatch" style={{ background: KINDS[area.kind].color }} />
+              <span className="name">
+                {area.name} <small>{KINDS[area.kind].label}</small>
+              </span>
+              {area.error ? (
+                <>
+                  <button onClick={() => send(area)}>Try again</button>
+                  <button disabled={formInUse} onClick={() => edit(area)}>Edit</button>
+                  <span className="error">Not saved: {area.error}</span>
+                  {formInUse && <span>(to edit it, first save the area you are drawing)</span>}
+                </>
+              ) : (
+                <span>Saving…</span>
+              )}
+            </li>
           ))}
-          <polygon className="draft" points={toPoints(corners)} />
-          {corners.map(({ x, y }, index) => (
-            <circle key={index} cx={x} cy={y} r="8" />
-          ))}
-        </svg>
-      </div>
-      <h2>Areas</h2>
-      {loadState === 'loading' && <p role="status">Loading saved areas…</p>}
-      {loadState === 'failed' && (
-        <p role="alert" className="error">
-          Could not load the saved areas: {loadError}. <button onClick={load}>Try again</button>
-        </p>
-      )}
-      {loadState === 'ready' && areas.length + pending.length === 0 && <p>No areas yet</p>}
-      {removeStatus && <p role="status" className="success">{removeStatus}</p>}
-      <ul>
-        {areas.map((area) => (
-          <li key={area.id}>
-            <span className="swatch" style={{ background: KINDS[area.kind].color }} />
-            {area.name} ({KINDS[area.kind].label})
-            <button disabled={removingIds.includes(area.id)} onClick={() => remove(area)}>
-              {removingIds.includes(area.id) ? 'Removing…' : 'Remove'}
-            </button>
-            {removeErrors[area.id] && (
-              <span role="alert" className="error">Not removed: {removeErrors[area.id]}</span>
-            )}
-          </li>
-        ))}
-        {pending.map((area) => (
-          <li key={`pending-${area.key}`}>
-            <span className="swatch" style={{ background: KINDS[area.kind].color }} />
-            {area.name} ({KINDS[area.kind].label})
-            {area.error ? (
-              <>
-                <button onClick={() => send(area)}>Try again</button>
-                <button disabled={formInUse} onClick={() => edit(area)}>Edit</button>
-                <span className="error">Not saved: {area.error}</span>
-                {formInUse && <span>(to edit it, first save the area you are drawing)</span>}
-              </>
-            ) : (
-              <span>Saving…</span>
-            )}
-          </li>
-        ))}
-      </ul>
+        </ul>
+      </aside>
     </main>
   )
 }

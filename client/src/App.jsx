@@ -13,6 +13,12 @@ const KINDS = {
 const clamp = (value, max) => Math.min(Math.max(value, 0), max)
 const toPoints = (corners) => corners.map(({ x, y }) => `${x},${y}`).join(' ')
 
+const sameArea = (a, b) =>
+  a.name === b.name &&
+  a.kind === b.kind &&
+  a.corners.length === b.corners.length &&
+  a.corners.every(({ x, y }, index) => x === b.corners[index].x && y === b.corners[index].y)
+
 const shorten = (name) => (name.length > 24 ? `${name.slice(0, 23)}…` : name)
 
 /** Where the name is written: the middle of the corners, kept inside the picture. */
@@ -78,18 +84,23 @@ export default function App() {
     className: highlighted === shapeKey ? 'active' : '',
   })
 
-  const formInUse = corners.length > 0 || name !== ''
+  const isDrawing = corners.length > 0
   const quotedNames = (list) => list.map((area) => `"${area.name}"`).join(', ')
   const saving = pending.filter((area) => !area.error)
   const failed = pending.filter((area) => area.error)
 
+  async function fetchAreas() {
+    const loaded = await getAreas()
+    // Keep an area saved while the load was still running.
+    const ids = new Set(loaded.map((area) => area.id))
+    setAreas((current) => [...loaded, ...current.filter((area) => !ids.has(area.id))])
+    return loaded
+  }
+
   async function load() {
     setLoadState('loading')
     try {
-      const loaded = await getAreas()
-      // Keep an area saved while the load was still running.
-      const ids = new Set(loaded.map((area) => area.id))
-      setAreas((current) => [...loaded, ...current.filter((area) => !ids.has(area.id))])
+      await fetchAreas()
       setLoadState('ready')
     } catch (error) {
       setLoadError(error.message)
@@ -116,7 +127,16 @@ export default function App() {
     setName('')
   }
 
-  async function send({ key, name, kind, corners }) {
+  /** An earlier try may have been saved although its answer never arrived. */
+  async function wasAlreadySaved(area) {
+    try {
+      return (await fetchAreas()).some((saved) => sameArea(saved, area))
+    } catch {
+      return false
+    }
+  }
+
+  async function send({ key, name, kind, corners }, isRetry = false) {
     const area = { key, name, kind, corners, error: '' }
     setPending((current) =>
       current.some((other) => other.key === key)
@@ -129,18 +149,27 @@ export default function App() {
       setAreas((current) => [...current.filter(({ id }) => id !== saved.id), saved])
       setSavedName(saved.name)
     } catch (error) {
+      if (isRetry && error.status === 409 && (await wasAlreadySaved(area))) {
+        discard(area)
+        setSavedName(name)
+        return
+      }
       setPending((current) =>
         current.map((other) => (other.key === key ? { ...area, error: error.message } : other)),
       )
     }
   }
 
-  // Only offered while the form is empty, so it never overwrites another drawing.
+  function discard(area) {
+    setPending((current) => current.filter(({ key }) => key !== area.key))
+  }
+
+  // Only offered while nothing is being drawn, so it never overwrites another drawing.
   function edit(area) {
     setCorners(area.corners)
     setName(area.name)
     setKind(area.kind)
-    setPending((current) => current.filter(({ key }) => key !== area.key))
+    discard(area)
   }
 
   async function remove(area) {
@@ -186,6 +215,9 @@ export default function App() {
           ))}
         </select>
         <button disabled={problem !== ''}>Save</button>
+        <button type="button" disabled={corners.length === 0} onClick={() => setCorners([])}>
+          Clear drawing
+        </button>
         <span className="hint" title={problem}>{problem}</span>
       </form>
       <div className="picture-space">
@@ -271,10 +303,11 @@ export default function App() {
               </span>
               {area.error ? (
                 <>
-                  <button onClick={() => send(area)}>Try again</button>
-                  <button disabled={formInUse} onClick={() => edit(area)}>Edit</button>
+                  <button onClick={() => send(area, true)}>Try again</button>
+                  <button disabled={isDrawing} onClick={() => edit(area)}>Edit</button>
+                  <button onClick={() => discard(area)}>Discard</button>
                   <span className="error">Not saved: {area.error}</span>
-                  {formInUse && <span>(to edit it, first save the area you are drawing)</span>}
+                  {isDrawing && <span>(to edit it, first save or clear the area you are drawing)</span>}
                 </>
               ) : (
                 <span>Saving…</span>

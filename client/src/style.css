@@ -28,8 +28,8 @@ input, select, button {
 button { cursor: pointer; }
 button:hover:enabled { background: #e6ebf1; }
 button:disabled { opacity: 0.5; cursor: default; }
-form button { color: #fff; background: #1c5fd4; border-color: #1c5fd4; }
-form button:hover:enabled { background: #164ba8; }
+form button:not([type]) { color: #fff; background: #1c5fd4; border-color: #1c5fd4; }
+form button:not([type]):hover:enabled { background: #164ba8; }
 .success { color: #18794e; }
 .error { color: #c62828; }
 
@@ -94,6 +94,8 @@ li.active { background: #e6ebf1; }
 li button { padding: 4px 8px; font-size: 13px; }
 .swatch { width: 14px; height: 14px; border: 1px solid #000; border-radius: 3px; }
 .name { flex: 1; min-width: 100px; overflow-wrap: anywhere; }
+/* A failed area has several buttons, so they get their own line under the name. */
+li:has(button + button) .name { flex-basis: calc(100% - 30px); }
 .name small { display: block; color: #5a6675; }
 
 @media (max-width: 760px) {

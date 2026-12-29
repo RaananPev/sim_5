@@ -77,6 +77,37 @@ test('a rejected area shows the reason and can be edited', async () => {
   expect(document.querySelectorAll('circle')).toHaveLength(3)
 })
 
+test('a failed area can be discarded without asking the server', async () => {
+  onPost = () => answer(502, null)
+  render(<App />)
+  await screen.findByText('No areas yet')
+  draw('A')
+  save()
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+  expect(document.querySelector('.pending')).toBeNull()
+  screen.getByText('No areas yet')
+  expect(posted).toHaveLength(1)
+})
+
+test.each([
+  ['was saved before the answer got lost', CORNERS, true],
+  ['belongs to someone else', [...CORNERS, { x: 1, y: 1 }], false],
+])('trying again when the name on the server %s', async (_, storedCorners, isOurs) => {
+  onPost = () => Promise.reject(new TypeError('Failed to fetch'))
+  render(<App />)
+  await screen.findByText('No areas yet')
+  draw('A')
+  save()
+  const tryAgain = await screen.findByRole('button', { name: 'Try again' })
+
+  onPost = () => answer(409, { detail: 'An area named "A" already exists' })
+  onGet = () => answer(200, [{ id: 1, name: 'A', kind: 'lane', corners: storedCorners }])
+  fireEvent.click(tryAgain)
+  await screen.findByText(isOurs ? 'Saved "A"' : 'Not saved: An area named "A" already exists')
+  expect(document.querySelectorAll('.pending')).toHaveLength(isOurs ? 0 : 1)
+  expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1)
+})
+
 test('another area can be drawn while one is still saving', async () => {
   let finishSave
   onPost = (area) =>
@@ -92,6 +123,26 @@ test('another area can be drawn while one is still saving', async () => {
   await screen.findByText('Saved "A"')
   expect(screen.getByLabelText('Area name').value).toBe('B')
   expect(document.querySelectorAll('circle')).toHaveLength(3)
+})
+
+test('clearing removes the drawing but keeps the name, and nothing old is sent', async () => {
+  render(<App />)
+  await screen.findByText('No areas yet')
+  const clear = screen.getByRole('button', { name: 'Clear drawing' })
+  expect(clear.disabled).toBe(true)
+
+  fireEvent.click(document.querySelector('svg'), { clientX: 500, clientY: 500 })
+  draw('A')
+  fireEvent.click(clear)
+  expect(document.querySelectorAll('circle')).toHaveLength(0)
+  expect(screen.getByLabelText('Area name').value).toBe('A')
+  expect(screen.getByRole('button', { name: 'Save' }).disabled).toBe(true)
+  expect(posted).toEqual([])
+
+  draw('A')
+  save()
+  await screen.findByText('Saved "A"')
+  expect(posted).toEqual([{ name: 'A', kind: 'lane', corners: CORNERS }])
 })
 
 test('a name that is already used is not sent', async () => {

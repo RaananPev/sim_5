@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { addArea, getAreas, removeArea } from './api.js'
 
 const PICTURE_URL = 'https://picsum.photos/1920/1080'
@@ -15,74 +15,120 @@ const toPoints = (corners) => corners.map(({ x, y }) => `${x},${y}`).join(' ')
 
 export default function App() {
   const [areas, setAreas] = useState([])
-  const [loadStatus, setLoadStatus] = useState('Loading saved areas…')
+  const [loadState, setLoadState] = useState('loading') // loading | ready | failed
+  const [loadError, setLoadError] = useState('')
+  const [pictureState, setPictureState] = useState('loading') // loading | ready | failed
   const [corners, setCorners] = useState([])
   const [name, setName] = useState('')
   const [kind, setKind] = useState('lane')
-  const [saving, setSaving] = useState(false)
-  const [saveStatus, setSaveStatus] = useState('')
+  // Areas sent to the server but not saved yet: { key, name, kind, corners, error }.
+  // No error means the save is still running. They stay here until they are saved.
+  const [pending, setPending] = useState([])
+  const nextKey = useRef(1)
+  const [savedName, setSavedName] = useState('')
   const [removingIds, setRemovingIds] = useState([])
+  const [removeErrors, setRemoveErrors] = useState({}) // area id -> message
   const [removeStatus, setRemoveStatus] = useState('')
 
   // Why the area cannot be saved yet, or '' when it can. Bad input is never sent.
   const trimmedName = name.trim()
-  const sameName = areas.find((area) => area.name.toLowerCase() === trimmedName.toLowerCase())
+  const hasSameName = (area) => area.name.toLowerCase() === trimmedName.toLowerCase()
+  const sameName = areas.find(hasSameName)
+  const samePendingName = pending.find(hasSameName)
   let problem = ''
   if (corners.length < 3) {
     problem = `Click at least 3 corners on the picture (${corners.length} so far)`
   } else if (!trimmedName) {
     problem = 'Enter a name'
-  } else if (sameName && !saving) {
+  } else if (sameName) {
     problem = `An area named "${sameName.name}" already exists`
+  } else if (samePendingName) {
+    problem = `An area named "${samePendingName.name}" is already waiting to be saved`
+  }
+
+  const formInUse = corners.length > 0 || name !== ''
+  const quotedNames = (list) => list.map((area) => `"${area.name}"`).join(', ')
+  const saving = pending.filter((area) => !area.error)
+  const failed = pending.filter((area) => area.error)
+
+  async function load() {
+    setLoadState('loading')
+    try {
+      const loaded = await getAreas()
+      // Keep an area saved while the load was still running.
+      const ids = new Set(loaded.map((area) => area.id))
+      setAreas((current) => [...loaded, ...current.filter((area) => !ids.has(area.id))])
+      setLoadState('ready')
+    } catch (error) {
+      setLoadError(error.message)
+      setLoadState('failed')
+    }
   }
 
   useEffect(() => {
-    getAreas()
-      .then((loaded) => {
-        // Keep an area saved while the load was still running.
-        const ids = new Set(loaded.map((area) => area.id))
-        setAreas((current) => [...loaded, ...current.filter((area) => !ids.has(area.id))])
-        setLoadStatus('')
-      })
-      .catch((error) => setLoadStatus(`Could not load saved areas: ${error.message}`))
+    load()
   }, [])
 
   function addCorner(event) {
-    if (saving) return
     // Screen position -> position on the original 1920x1080 picture.
     const box = event.currentTarget.getBoundingClientRect()
     const x = clamp(((event.clientX - box.left) / box.width) * WIDTH, WIDTH)
     const y = clamp(((event.clientY - box.top) / box.height) * HEIGHT, HEIGHT)
     setCorners((current) => [...current, { x, y }])
-    setSaveStatus('')
   }
 
-  async function save(event) {
+  function save(event) {
     event.preventDefault()
-    setSaving(true)
-    setSaveStatus('Saving…')
+    send({ key: nextKey.current++, name: trimmedName, kind, corners })
+    setCorners([])
+    setName('')
+  }
+
+  async function send({ key, name, kind, corners }) {
+    const area = { key, name, kind, corners, error: '' }
+    setPending((current) =>
+      current.some((other) => other.key === key)
+        ? current.map((other) => (other.key === key ? area : other))
+        : [...current, area],
+    )
     try {
-      const saved = await addArea({ name: trimmedName, kind, corners })
-      setAreas((current) => [...current.filter((area) => area.id !== saved.id), saved])
-      setCorners([])
-      setName('')
-      setSaveStatus(`Saved "${saved.name}"`)
+      const saved = await addArea({ name, kind, corners })
+      setPending((current) => current.filter((other) => other.key !== key))
+      setAreas((current) => [...current.filter(({ id }) => id !== saved.id), saved])
+      setSavedName(saved.name)
     } catch (error) {
-      setSaveStatus(`Could not save: ${error.message}`)
-    } finally {
-      setSaving(false)
+      setPending((current) =>
+        current.map((other) => (other.key === key ? { ...area, error: error.message } : other)),
+      )
     }
   }
 
+  // Only offered while the form is empty, so it never overwrites another drawing.
+  function edit(area) {
+    setCorners(area.corners)
+    setName(area.name)
+    setKind(area.kind)
+    setPending((current) => current.filter(({ key }) => key !== area.key))
+  }
+
   async function remove(area) {
+    const dropFromList = () =>
+      setAreas((current) => current.filter(({ id }) => id !== area.id))
+
     setRemovingIds((current) => [...current, area.id])
+    setRemoveErrors((current) => ({ ...current, [area.id]: '' }))
     setRemoveStatus('')
     try {
       await removeArea(area.id)
-      setAreas((current) => current.filter(({ id }) => id !== area.id))
+      dropFromList()
       setRemoveStatus(`Removed "${area.name}"`)
     } catch (error) {
-      setRemoveStatus(`Could not remove "${area.name}": ${error.message}`)
+      if (error.status === 404) {
+        dropFromList()
+        setRemoveStatus(`"${area.name}" was already removed`)
+      } else {
+        setRemoveErrors((current) => ({ ...current, [area.id]: error.message }))
+      }
     } finally {
       setRemovingIds((current) => current.filter((id) => id !== area.id))
     }
@@ -96,30 +142,58 @@ export default function App() {
           aria-label="Area name"
           placeholder="Area name"
           value={name}
-          disabled={saving}
           onChange={(event) => setName(event.target.value)}
         />
         <select
           aria-label="Kind"
           value={kind}
-          disabled={saving}
           onChange={(event) => setKind(event.target.value)}
         >
           {Object.entries(KINDS).map(([value, { label }]) => (
             <option key={value} value={value}>{label}</option>
           ))}
         </select>
-        <button disabled={saving || problem !== ''}>Save</button>
+        <button disabled={problem !== ''}>Save</button>
         <span>{problem}</span>
       </form>
-      <p role="status">{[loadStatus, saveStatus, removeStatus].filter(Boolean).join(' · ')}</p>
+      <div className="message">
+        {saving.length > 0 && <p role="status">Saving {quotedNames(saving)}…</p>}
+        {savedName && <p role="status" className="success">Saved "{savedName}"</p>}
+        {failed.length > 0 && (
+          <p role="alert" className="error">
+            Not saved: {quotedNames(failed)}. Your drawing is kept, see the list below.
+          </p>
+        )}
+      </div>
       <div className="picture">
-        <img src={PICTURE_URL} alt="Camera view" />
-        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} onClick={addCorner}>
+        {pictureState === 'loading' && <p role="status">Loading picture…</p>}
+        {pictureState === 'failed' && (
+          <p role="alert" className="error">The camera picture could not be loaded</p>
+        )}
+        <img
+          src={PICTURE_URL}
+          alt=""
+          onLoad={() => setPictureState('ready')}
+          onError={() => setPictureState('failed')}
+        />
+        <svg
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          onClick={addCorner}
+        >
           {areas.map((area) => (
             <polygon
               key={area.id}
               className="area"
+              points={toPoints(area.corners)}
+              style={{ color: KINDS[area.kind].color }}
+            >
+              <title>{area.name}</title>
+            </polygon>
+          ))}
+          {pending.map((area) => (
+            <polygon
+              key={area.key}
+              className="area pending"
               points={toPoints(area.corners)}
               style={{ color: KINDS[area.kind].color }}
             >
@@ -133,6 +207,14 @@ export default function App() {
         </svg>
       </div>
       <h2>Areas</h2>
+      {loadState === 'loading' && <p role="status">Loading saved areas…</p>}
+      {loadState === 'failed' && (
+        <p role="alert" className="error">
+          Could not load the saved areas: {loadError}. <button onClick={load}>Try again</button>
+        </p>
+      )}
+      {loadState === 'ready' && areas.length + pending.length === 0 && <p>No areas yet</p>}
+      {removeStatus && <p role="status" className="success">{removeStatus}</p>}
       <ul>
         {areas.map((area) => (
           <li key={area.id}>
@@ -141,6 +223,25 @@ export default function App() {
             <button disabled={removingIds.includes(area.id)} onClick={() => remove(area)}>
               {removingIds.includes(area.id) ? 'Removing…' : 'Remove'}
             </button>
+            {removeErrors[area.id] && (
+              <span role="alert" className="error">Not removed: {removeErrors[area.id]}</span>
+            )}
+          </li>
+        ))}
+        {pending.map((area) => (
+          <li key={`pending-${area.key}`}>
+            <span className="swatch" style={{ background: KINDS[area.kind].color }} />
+            {area.name} ({KINDS[area.kind].label})
+            {area.error ? (
+              <>
+                <button onClick={() => send(area)}>Try again</button>
+                <button disabled={formInUse} onClick={() => edit(area)}>Edit</button>
+                <span className="error">Not saved: {area.error}</span>
+                {formInUse && <span>(to edit it, first save the area you are drawing)</span>}
+              </>
+            ) : (
+              <span>Saving…</span>
+            )}
           </li>
         ))}
       </ul>

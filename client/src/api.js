@@ -1,8 +1,18 @@
+const TIMEOUT_MS = 30_000
+
 async function request(path, options) {
-  const response = await fetch(path, options)
+  let response
+  try {
+    response = await fetch(path, { ...options, signal: AbortSignal.timeout(TIMEOUT_MS) })
+  } catch {
+    throw new Error('The server did not answer')
+  }
   if (!response.ok) {
+    // Our server always explains errors. No explanation means it was not reached.
     const body = await response.json().catch(() => null)
-    throw new Error(body?.detail ?? `Server error (${response.status})`)
+    const error = new Error(body?.detail ?? `The server is not available (${response.status})`)
+    error.status = response.status
+    throw error
   }
   return response.status === 204 ? null : response.json()
 }

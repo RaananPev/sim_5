@@ -32,7 +32,8 @@ Items marked (A) are assumptions, because TASK.md does not cover them.
 - U6. Show clear states for loading, saving, removing, success and failure, with the
   server's error message. A failed load must not look like an empty list.
 - U7. A failed save keeps the corners, name and kind, so the engineer can retry.
-- U8. One slow operation does not block the rest of the interface.
+- U8. One slow operation does not block the rest of the interface; new areas can be
+  drawn and saved while others are still saving.
 - U9. Input the interface can tell is wrong is not sent; the engineer sees why at once.
 - U10. Changes made by other engineers appear after a page refresh.
 

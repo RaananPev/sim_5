@@ -1,10 +1,14 @@
 body { margin: 16px; font-family: system-ui, sans-serif; }
 form { display: flex; gap: 8px; align-items: center; }
-[role='status'] { min-height: 1.5em; }
+.message { min-height: 3.5em; }
+.success { color: #18794e; }
+.error { color: #c62828; }
 .picture { position: relative; aspect-ratio: 1920 / 1080; background: #ddd; }
 .picture img, .picture svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.picture p { padding: 0 16px; }
 .picture svg { cursor: crosshair; }
 .area { fill: currentColor; fill-opacity: 0.33; stroke: currentColor; stroke-width: 4; }
+.area.pending { stroke-dasharray: 12; }
 .draft { fill: #ffd70055; stroke: #ffd700; stroke-width: 4; stroke-dasharray: 12; }
 circle { fill: #ffd700; stroke: #000; }
 ul { padding: 0; list-style: none; }
